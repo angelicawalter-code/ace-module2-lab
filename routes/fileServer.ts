@@ -15,7 +15,7 @@ export function servePublicFiles () {
   return ({ params, query }: Request, res: Response, next: NextFunction) => {
     const file = params.file
 
-    if (!file.includes('/')) {
+    if (file && !file.includes('/') && !file.includes('\\')) {
       verify(file, res, next)
     } else {
       res.status(403)
@@ -25,12 +25,46 @@ export function servePublicFiles () {
 
   function verify (file: string, res: Response, next: NextFunction) {
     if (file && (endsWithAllowlistedFileType(file) || (file === 'incident-support.kdbx'))) {
+      const originalFile = file
       file = security.cutOffPoisonNullByte(file)
+
+      if (file.includes('/') || file.includes('\\')) {
+        res.status(403)
+        next(new Error('Directory traversal is not allowed!'))
+        return
+      }
+
+      const ftpPath = path.resolve('ftp')
+      const resolvedPath = path.resolve('ftp/', file)
+      const relative = path.relative(ftpPath, resolvedPath)
+
+      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+        res.status(403)
+        next(new Error('Directory traversal is not allowed!'))
+        return
+      }
+
+      if (file !== originalFile) {
+        const lowerFile = file.toLowerCase()
+        const isAllowedChallengeFile = [
+          'eastere.gg',
+          'package.json.bak',
+          'coupons_2013.md.bak',
+          'suspicious_errors.yml',
+          'encrypt.pyc'
+        ].includes(lowerFile)
+
+        if (!isAllowedChallengeFile && !endsWithAllowlistedFileType(file) && file !== 'incident-support.kdbx') {
+          res.status(403)
+          next(new Error('Only .md and .pdf files are allowed!'))
+          return
+        }
+      }
 
       challengeUtils.solveIf(challenges.directoryListingChallenge, () => { return file.toLowerCase() === 'acquisitions.md' })
       verifySuccessfulPoisonNullByteExploit(file)
 
-      res.sendFile(path.resolve('ftp/', file))
+      res.sendFile(resolvedPath)
     } else {
       res.status(403)
       next(new Error('Only .md and .pdf files are allowed!'))
